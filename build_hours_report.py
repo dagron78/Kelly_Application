@@ -18,11 +18,168 @@ Requires: pandas, numpy, xlsxwriter
 
 import argparse
 import re
+import sys
 from pathlib import Path
 from datetime import datetime
 import numpy as np
 import pandas as pd
 
+
+# =============================================================================
+# Custom Exceptions
+# =============================================================================
+
+class PayrollReportError(Exception):
+    """Base exception for payroll report errors."""
+    pass
+
+
+class FileValidationError(PayrollReportError):
+    """Raised when input file validation fails."""
+    pass
+
+
+class DataProcessingError(PayrollReportError):
+    """Raised when data processing fails."""
+    pass
+
+
+class ColumnMappingError(PayrollReportError):
+    """Raised when expected columns are missing."""
+    pass
+
+
+# =============================================================================
+# Validation Functions
+# =============================================================================
+
+def validate_excel_file(path: Path, file_type: str = "input") -> tuple[bool, list[str]]:
+    """
+    Validate that an Excel file exists, is readable, and has data.
+    
+    Args:
+        path: Path to the Excel file
+        file_type: Description for error messages ("ADP", "Paycom", etc.)
+    
+    Returns:
+        Tuple of (is_valid, list of error messages)
+    """
+    errors = []
+    
+    if not path.exists():
+        errors.append(f"{file_type} file not found: {path}")
+        return False, errors
+    
+    if path.suffix.lower() not in ['.xlsx', '.xls']:
+        errors.append(f"{file_type} file must be an Excel file (.xlsx or .xls), got: {path.suffix}")
+        return False, errors
+    
+    try:
+        # Try to read first few rows to validate structure
+        df = pd.read_excel(path, nrows=5)
+        if df.empty:
+            errors.append(f"{file_type} file appears to be empty")
+            return False, errors
+    except PermissionError:
+        errors.append(f"Permission denied reading {file_type} file. Is it open in Excel?")
+        return False, errors
+    except Exception as e:
+        errors.append(f"Error reading {file_type} file: {str(e)}")
+        return False, errors
+    
+    return True, errors
+
+
+def validate_adp_columns(path: Path) -> tuple[bool, list[str]]:
+    """
+    Validate ADP file has required columns.
+    
+    Args:
+        path: Path to the ADP Excel file
+    
+    Returns:
+        Tuple of (is_valid, list of error messages)
+    """
+    errors = []
+    required = {"Job title", "Shift", "Unnamed: 1", "Unnamed: 12"}
+    
+    try:
+        df = pd.read_excel(path, nrows=1)
+        missing = required - set(df.columns)
+        if missing:
+            errors.append(f"ADP file missing required columns: {missing}")
+            errors.append(f"Found columns: {list(df.columns)[:10]}...")
+    except Exception as e:
+        errors.append(f"Error reading ADP file for validation: {str(e)}")
+    
+    return len(errors) == 0, errors
+
+
+def validate_paycom_columns(path: Path) -> tuple[bool, list[str]]:
+    """
+    Validate Paycom file has required columns.
+    
+    Args:
+        path: Path to the Paycom Excel file
+    
+    Returns:
+        Tuple of (is_valid, list of error messages)
+    """
+    errors = []
+    required = {"Job Titles Desc", "Shift Desc", "Typedesc", "Hours/Units", "Register Type"}
+    
+    try:
+        df = pd.read_excel(path, nrows=1)
+        missing = required - set(df.columns)
+        if missing:
+            errors.append(f"Paycom file missing required columns: {missing}")
+            errors.append(f"Found columns: {list(df.columns)[:10]}...")
+    except Exception as e:
+        errors.append(f"Error reading Paycom file for validation: {str(e)}")
+    
+    return len(errors) == 0, errors
+
+
+def validate_output_path(path: Path) -> tuple[bool, list[str]]:
+    """
+    Validate output path is writable.
+    
+    Args:
+        path: Path to the output Excel file
+    
+    Returns:
+        Tuple of (is_valid, list of error messages)
+    """
+    errors = []
+    
+    # Check if parent directory exists or can be created
+    parent = path.parent
+    if parent and not parent.exists():
+        try:
+            parent.mkdir(parents=True, exist_ok=True)
+        except PermissionError:
+            errors.append(f"Cannot create output directory: {parent}")
+            return False, errors
+        except Exception as e:
+            errors.append(f"Error creating output directory: {str(e)}")
+            return False, errors
+    
+    # Check if file already exists and is writable
+    if path.exists():
+        try:
+            # Try to open file for append to check if writable
+            with open(path, 'a'):
+                pass
+        except PermissionError:
+            errors.append(f"Output file is locked or not writable. Is it open in Excel? {path}")
+            return False, errors
+    
+    return True, errors
+
+
+# =============================================================================
+# Normalization Functions
+# =============================================================================
 
 def ordinal(n: int) -> str:
     """Return ordinal string (1 -> '1st', 2 -> '2nd', etc.)."""
@@ -105,8 +262,19 @@ def load_and_clean_adp(path: Path, start_date: str = None, end_date: str = None)
         path: Path to ADP file
         start_date: Optional start date for filtering (YYYY-MM-DD)
         end_date: Optional end date for filtering (YYYY-MM-DD)
+    
+    Raises:
+        FileValidationError: If file cannot be read
+        ColumnMappingError: If required columns are missing
     """
-    df = pd.read_excel(path)
+    try:
+        df = pd.read_excel(path)
+    except FileNotFoundError:
+        raise FileValidationError(f"ADP file not found: {path}")
+    except PermissionError:
+        raise FileValidationError(f"Cannot read ADP file - is it open in Excel? {path}")
+    except Exception as e:
+        raise FileValidationError(f"Error reading ADP file: {e}")
     
     # Check for date columns
     date_col = None
@@ -176,8 +344,19 @@ def load_and_clean_paycom(path: Path, start_date: str = None, end_date: str = No
         path: Path to Paycom file
         start_date: Optional start date for filtering (YYYY-MM-DD)
         end_date: Optional end date for filtering (YYYY-MM-DD)
+    
+    Raises:
+        FileValidationError: If file cannot be read
+        ColumnMappingError: If required columns are missing
     """
-    df = pd.read_excel(path)
+    try:
+        df = pd.read_excel(path)
+    except FileNotFoundError:
+        raise FileValidationError(f"Paycom file not found: {path}")
+    except PermissionError:
+        raise FileValidationError(f"Cannot read Paycom file - is it open in Excel? {path}")
+    except Exception as e:
+        raise FileValidationError(f"Error reading Paycom file: {e}")
     
     # Check for date columns
     date_col = None
@@ -547,6 +726,7 @@ def main():
     parser.add_argument("--adp-end", default=None, help="(Optional) End date for ADP data filtering (YYYY-MM-DD)")
     parser.add_argument("--paycom-start", default=None, help="(Optional) Start date for Paycom data filtering (YYYY-MM-DD)")
     parser.add_argument("--paycom-end", default=None, help="(Optional) End date for Paycom data filtering (YYYY-MM-DD)")
+    parser.add_argument("-v", "--verbose", action="store_true", help="Enable verbose output")
     args = parser.parse_args()
 
     adp_path = Path(args.adp).expanduser().resolve()
@@ -554,11 +734,93 @@ def main():
     out_path = Path(args.out).expanduser().resolve()
     official_path = Path(args.official).expanduser().resolve() if args.official else None
 
-    print("Loading and cleaning data...")
+    # =========================================================================
+    # Phase 1: Validate input files
+    # =========================================================================
+    print("=" * 60)
+    print("PAYROLL HOURS REPORT BUILDER")
+    print("=" * 60)
+    print()
+    print("Step 1: Validating input files...")
+    
+    validation_failed = False
+    
+    # Validate ADP file
+    is_valid, errors = validate_excel_file(adp_path, "ADP")
+    if not is_valid:
+        for error in errors:
+            print(f"  ❌ {error}")
+        validation_failed = True
+    else:
+        is_valid, errors = validate_adp_columns(adp_path)
+        if not is_valid:
+            for error in errors:
+                print(f"  ❌ {error}")
+            validation_failed = True
+        else:
+            print(f"  ✓ ADP file validated: {adp_path.name}")
+    
+    # Validate Paycom file
+    is_valid, errors = validate_excel_file(paycom_path, "Paycom")
+    if not is_valid:
+        for error in errors:
+            print(f"  ❌ {error}")
+        validation_failed = True
+    else:
+        is_valid, errors = validate_paycom_columns(paycom_path)
+        if not is_valid:
+            for error in errors:
+                print(f"  ❌ {error}")
+            validation_failed = True
+        else:
+            print(f"  ✓ Paycom file validated: {paycom_path.name}")
+    
+    # Validate official file if provided
+    if official_path:
+        is_valid, errors = validate_excel_file(official_path, "Official")
+        if not is_valid:
+            for error in errors:
+                print(f"  ❌ {error}")
+            validation_failed = True
+        else:
+            print(f"  ✓ Official file validated: {official_path.name}")
+    
+    # Validate output path
+    is_valid, errors = validate_output_path(out_path)
+    if not is_valid:
+        for error in errors:
+            print(f"  ❌ {error}")
+        validation_failed = True
+    else:
+        print(f"  ✓ Output path validated: {out_path}")
+    
+    if validation_failed:
+        print()
+        print("❌ Validation failed. Please fix the errors above and try again.")
+        sys.exit(1)
+    
+    print()
+    print("Step 2: Loading and cleaning data...")
     
     # Load & clean with optional date filtering
-    adp_df = load_and_clean_adp(adp_path, args.adp_start, args.adp_end)
-    paycom_df = load_and_clean_paycom(paycom_path, args.paycom_start, args.paycom_end)
+    try:
+        adp_df = load_and_clean_adp(adp_path, args.adp_start, args.adp_end)
+        print(f"  ✓ ADP: {len(adp_df):,} records loaded")
+        
+        paycom_df = load_and_clean_paycom(paycom_path, args.paycom_start, args.paycom_end)
+        print(f"  ✓ Paycom: {len(paycom_df):,} records loaded")
+    except (FileValidationError, ColumnMappingError, DataProcessingError) as e:
+        print(f"  ❌ {e}")
+        sys.exit(1)
+    except Exception as e:
+        print(f"  ❌ Unexpected error loading data: {e}")
+        if args.verbose:
+            import traceback
+            traceback.print_exc()
+        sys.exit(1)
+    
+    print()
+    print("Step 3: Building report...")
 
     # Build summaries
     combined, summary_with_fte, pivot = build_summary(adp_df, paycom_df, args.fte_denominator)
@@ -675,8 +937,14 @@ def main():
         if comparison is not None:
             comparison.to_excel(writer, sheet_name="Comparison vs Official", index=False)
 
-    print(f"✓ Report written to: {out_path}")
-    print(f"✓ Generated on: {generation_date}")
+    print()
+    print("=" * 60)
+    print("✓ SUCCESS!")
+    print("=" * 60)
+    print(f"  Report written to: {out_path}")
+    print(f"  Generated on: {generation_date}")
+    print(f"  Total records processed: {len(combined):,}")
+    print("=" * 60)
 
 
 if __name__ == "__main__":

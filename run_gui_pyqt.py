@@ -203,13 +203,19 @@ class ReportGeneratorThread(QThread):
     finished_success = pyqtSignal(str)  # success message
     finished_error = pyqtSignal(str, str)  # error message, details
     
-    def __init__(self, adp_path, paycom_path, output_path, fte_denominator, official_path=None):
+    def __init__(self, adp_path, paycom_path, output_path, fte_denominator, 
+                 official_path=None, adp_start=None, adp_end=None, 
+                 paycom_start=None, paycom_end=None):
         super().__init__()
         self.adp_path = adp_path
         self.paycom_path = paycom_path
         self.output_path = output_path
         self.fte_denominator = fte_denominator
         self.official_path = official_path
+        self.adp_start = adp_start
+        self.adp_end = adp_end
+        self.paycom_start = paycom_start
+        self.paycom_end = paycom_end
     
     def run(self):
         try:
@@ -235,6 +241,16 @@ class ReportGeneratorThread(QThread):
             
             if self.official_path:
                 cmd.extend(["--official", self.official_path])
+            
+            # Add date filter parameters if provided
+            if self.adp_start:
+                cmd.extend(["--adp-start", self.adp_start])
+            if self.adp_end:
+                cmd.extend(["--adp-end", self.adp_end])
+            if self.paycom_start:
+                cmd.extend(["--paycom-start", self.paycom_start])
+            if self.paycom_end:
+                cmd.extend(["--paycom-end", self.paycom_end])
             
             # Debug: print command
             print(f"DEBUG: Running command: {' '.join(cmd)}")
@@ -431,6 +447,61 @@ class ReportBuilderGUI(QMainWindow):
         fte_layout.addStretch()
         main_layout.addLayout(fte_layout)
         
+        # Section 6: Date Filtering (Optional)
+        main_layout.addWidget(self.create_section_label("6. Date Filtering (Optional)"))
+        
+        # Enable date filtering checkbox
+        self.use_date_filter = QCheckBox("Enable date filtering")
+        self.use_date_filter.stateChanged.connect(self.toggle_date_filter)
+        main_layout.addWidget(self.use_date_filter)
+        
+        # Date filter container
+        date_filter_container = QWidget()
+        date_filter_layout = QHBoxLayout()
+        date_filter_layout.setContentsMargins(0, 0, 0, 0)
+        
+        # ADP Date Range
+        adp_date_group = QVBoxLayout()
+        adp_date_group.addWidget(QLabel("ADP Date Range:"))
+        adp_date_row = QHBoxLayout()
+        self.adp_start_date = QLineEdit()
+        self.adp_start_date.setPlaceholderText("Start (YYYY-MM-DD)")
+        self.adp_start_date.setMaximumWidth(130)
+        adp_date_row.addWidget(self.adp_start_date)
+        adp_date_row.addWidget(QLabel("to"))
+        self.adp_end_date = QLineEdit()
+        self.adp_end_date.setPlaceholderText("End (YYYY-MM-DD)")
+        self.adp_end_date.setMaximumWidth(130)
+        adp_date_row.addWidget(self.adp_end_date)
+        adp_date_row.addStretch()
+        adp_date_group.addLayout(adp_date_row)
+        date_filter_layout.addLayout(adp_date_group)
+        
+        date_filter_layout.addSpacing(30)
+        
+        # Paycom Date Range
+        paycom_date_group = QVBoxLayout()
+        paycom_date_group.addWidget(QLabel("Paycom Date Range:"))
+        paycom_date_row = QHBoxLayout()
+        self.paycom_start_date = QLineEdit()
+        self.paycom_start_date.setPlaceholderText("Start (YYYY-MM-DD)")
+        self.paycom_start_date.setMaximumWidth(130)
+        paycom_date_row.addWidget(self.paycom_start_date)
+        paycom_date_row.addWidget(QLabel("to"))
+        self.paycom_end_date = QLineEdit()
+        self.paycom_end_date.setPlaceholderText("End (YYYY-MM-DD)")
+        self.paycom_end_date.setMaximumWidth(130)
+        paycom_date_row.addWidget(self.paycom_end_date)
+        paycom_date_row.addStretch()
+        paycom_date_group.addLayout(paycom_date_row)
+        date_filter_layout.addLayout(paycom_date_group)
+        
+        date_filter_layout.addStretch()
+        date_filter_container.setLayout(date_filter_layout)
+        self.date_filter_widget = date_filter_container
+        self.date_filter_widget.setEnabled(False)
+        main_layout.addWidget(self.date_filter_widget)
+        
         # Status label
         self.status_label = QLabel("Ready to generate report")
         self.status_label.setAlignment(Qt.AlignCenter)
@@ -534,6 +605,16 @@ class ReportBuilderGUI(QMainWindow):
         if not enabled:
             self.official_path.clear()
     
+    def toggle_date_filter(self):
+        """Toggle date filtering option"""
+        enabled = self.use_date_filter.isChecked()
+        self.date_filter_widget.setEnabled(enabled)
+        if not enabled:
+            self.adp_start_date.clear()
+            self.adp_end_date.clear()
+            self.paycom_start_date.clear()
+            self.paycom_end_date.clear()
+    
     def validate_inputs(self):
         """Validate user inputs"""
         if not self.adp_path.text():
@@ -589,12 +670,29 @@ class ReportBuilderGUI(QMainWindow):
         
         # Create and start worker thread
         official = self.official_path.text() if self.use_official.isChecked() else None
+        
+        # Get date filter values if enabled
+        adp_start = None
+        adp_end = None
+        paycom_start = None
+        paycom_end = None
+        
+        if self.use_date_filter.isChecked():
+            adp_start = self.adp_start_date.text() or None
+            adp_end = self.adp_end_date.text() or None
+            paycom_start = self.paycom_start_date.text() or None
+            paycom_end = self.paycom_end_date.text() or None
+        
         self.worker_thread = ReportGeneratorThread(
             self.adp_path.text(),
             self.paycom_path.text(),
             self.output_path.text(),
             self.fte_denominator.text(),
-            official
+            official,
+            adp_start,
+            adp_end,
+            paycom_start,
+            paycom_end
         )
         self.worker_thread.update_progress.connect(self.on_progress_update)
         self.worker_thread.finished_success.connect(self.on_success)

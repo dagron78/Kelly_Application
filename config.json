@@ -1,0 +1,40 @@
+{
+    "default_fte_denominator": 2080.0,
+    "default_output_dir": "Reports",
+    "log_to_file": true,
+    "log_level": "INFO",
+    "log_dir": "Reports/logs",
+    "columns": {
+        "adp": {
+            "job_title": "Job title",
+            "shift": "Shift",
+            "hour_type": "Unnamed: 1",
+            "hours": "Unnamed: 12"
+        },
+        "paycom": {
+            "job_title": "Job Titles Desc",
+            "shift": "Shift Desc",
+            "hour_type": "Typedesc",
+            "hours": "Hours/Units",
+            "register_type": "Register Type"
+        }
+    },
+    "hour_type_mapping": {
+        "r": "Regular",
+        "reg": "Regular",
+        "regular": "Regular",
+        "ot": "OT",
+        "overtime": "OT",
+        "hol": "HOL",
+        "holiday": "HOL",
+        "pto": "PTO",
+        "pd7": "PTO",
+        "paid time off": "PTO",
+        "sick": "Sick",
+        "sick leave": "Sick",
+        "eo worked": "EO Worked",
+        "eo": "EO Worked",
+        "eoe": "EO Worked",
+        "worked eo holiday": "EO Worked"
+    }
+}
